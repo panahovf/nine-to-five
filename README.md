@@ -18,8 +18,8 @@ Published at [panahovf.github.io/nine-to-five](https://panahovf.github.io/nine-t
   - `tile.json`: the few numbers the labour tile on the Monitor front page shows (headline, its change, the last three
     years for the small line, the release). Written by step 2.
   - `og.png`: the preview picture shown when the link is shared (made from `tools/og.html`, see below).
-- `tools/released_today.py`: asks Statistics Canada whether any of the page's tables got new data today (below).
-- `.github/workflows/publish.yml`: updates the data on release days and publishes the page (below).
+- `tools/check_new_data.py`: asks Statistics Canada whether it has data the page doesn't have yet (below).
+- `.github/workflows/publish.yml`: updates the data when there is new data and publishes the page (below).
 
 ## Run it
 
@@ -43,14 +43,15 @@ to the Monitor front page (`/monitor/`) work only online.
 GitHub publishes the page (Settings → Pages → Source: GitHub Actions) with `.github/workflows/publish.yml`:
 
 - Every weekday at 8:35 Toronto time (Statistics Canada publishes at 8:30), and again every hour until mid-afternoon (GitHub
-  sometimes starts a scheduled run late, or not at all), it first asks Statistics Canada whether any of the page's tables
-  got new data that day: `tools/released_today.py` reads the Web Data Service's daily list of changed tables
-  (`getChangedCubeList`), compares it with `series.csv`, and checks whether the page was already rebuilt after that
-  release. If not, it runs steps 1 and 2; if any number changed, it commits the new `site/data/labour.json` and
-  `site/tile.json` and publishes. Otherwise it stops there, after a second or two. If a step fails, nothing changes and
-  the page keeps its last good data.
-- Every Saturday it runs steps 1 and 2 whatever the list says, as a safety net (a correction, or a release the check
-  missed).
+  often starts a scheduled run hours late, or not at all), it first asks Statistics Canada whether it has data the page
+  doesn't have yet: `tools/check_new_data.py` asks the Web Data Service for the newest data point of each series in
+  `series.csv` (by vector, like step 1) and when it was released, and compares the newest of those times with
+  `data_released` in `site/data/labour.json`. If Statistics Canada's is later, it runs steps 1 and 2, commits the new
+  `site/data/labour.json` and `site/tile.json`, and publishes. Otherwise it stops there. Before 8:30 on a release day,
+  Statistics Canada answers "not released yet", which counts as nothing new. If the check gets no proper answer (the
+  request is refused, or no answer after three tries), the run fails and GitHub emails the owner. If a step fails, nothing
+  changes and the page keeps its last good data.
+- Every Saturday it runs steps 1 and 2 whatever the check says, as a safety net (a correction to an older month).
 - On every push to `main`, it publishes `site/` as it is in the repository.
 - By hand: Actions tab → "Update and publish" → "Run workflow".
 

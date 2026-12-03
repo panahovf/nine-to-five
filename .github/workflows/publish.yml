@@ -2,11 +2,13 @@
 #
 # Runs:
 #   - every weekday at 8:35 Toronto time (Statistics Canada publishes at 8:30), then again every hour until mid-afternoon
-#     (GitHub sometimes starts a scheduled run late, or not at all): first asks Statistics Canada whether any of the
-#     page's tables got new data today that the page doesn't have yet (tools/released_today.py, a second or two). Only
-#     if one did: downloads the series (step 1), rebuilds the page's data (step 2) and, if any number changed, commits
-#     site/data/labour.json and site/tile.json and publishes. Otherwise it stops there;
-#   - every Saturday: the full update whatever the list says, as a safety net (a release the check missed, a correction);
+#     (GitHub often starts a scheduled run hours late, or not at all): first asks Statistics Canada whether it has data
+#     the page doesn't have yet (tools/check_new_data.py: the newest data point of each series, by vector, and when it was
+#     released). Only if it does: downloads the series (step 1), rebuilds the page's data (step 2) and, if anything
+#     changed, commits site/data/labour.json and site/tile.json and publishes. Otherwise it stops there. If the check
+#     can't get an answer (refused, unreachable), the run fails, so GitHub sends an email instead of the page quietly
+#     falling behind;
+#   - every Saturday: the full update whatever the check says, as a safety net (a correction to an older month);
 #   - by hand: Actions tab -> "Update and publish" -> "Run workflow" (the full update, and always publishes);
 #   - whenever something is pushed to main: publishes site/ as it is in the repository, without downloading.
 #
@@ -21,7 +23,7 @@ on:
     # 8:35 to 16:35 in summer. A run before 8:30 finds nothing released yet; once the page has the day's release, the
     # later runs stop at the check.
     - cron: "35 12-20 * * 1-5"
-    - cron: "0 14 * * 6"         # Saturdays at 9:00 or 10:00: the full update, whatever the list says
+    - cron: "0 14 * * 6"         # Saturdays at 9:00 or 10:00: the full update, whatever the check says
   workflow_dispatch:
   push:
     branches: [main]
@@ -44,31 +46,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # weekday runs: did Statistics Canada release any of the page's tables today?
-      - name: Has Statistics Canada released any of our tables today?
-        id: released
-        if: github.event_name == 'schedule' && github.event.schedule != '0 14 * * 6'
-        run: python3 tools/released_today.py
-
-      # update on Saturdays, by hand, or on a weekday with a release; a push only publishes
-      - name: Update or not
-        id: go
-        run: |
-          if [ "${{ github.event_name }}" = "push" ]; then update=false
-          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event.schedule }}" = "0 14 * * 6" ]; then update=true
-          else update="${{ steps.released.outputs.released }}"; fi
-          echo "Update: $update"
-          echo "update=$update" >> "$GITHUB_OUTPUT"
-
+      # Python first: the check below uses the same library as step 1 (requests)
       - uses: actions/setup-python@v5
-        if: steps.go.outputs.update == 'true'
+        if: github.event_name != 'push'
         with:
           python-version: "3.9"
           cache: pip
 
       - name: Install what the notebooks need
-        if: steps.go.outputs.update == 'true'
+        if: github.event_name != 'push'
         run: pip install -r requirements.txt
+
+      # weekday runs: does Statistics Canada have data the page doesn't have yet?
+      - name: Is there new data at Statistics Canada?
+        id: new
+        if: github.event_name == 'schedule' && github.event.schedule != '0 14 * * 6'
+        run: python tools/check_new_data.py
+
+      # update on Saturdays, by hand, or on a weekday with new data; a push only publishes
+      - name: Update or not
+        id: go
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then update=false
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event.schedule }}" = "0 14 * * 6" ]; then update=true
+          else update="${{ steps.new.outputs.new }}"; fi
+          echo "Update: $update"
+          echo "update=$update" >> "$GITHUB_OUTPUT"
 
       - name: Download the Statistics Canada series (step 1)
         if: steps.go.outputs.update == 'true'
@@ -80,7 +83,9 @@ jobs:
         working-directory: data
         run: jupyter nbconvert --to notebook --execute 02_build_labour.ipynb --output-dir /tmp/runs --ExecutePreprocessor.timeout=600
 
-      # labour.json always gets a new "built_at" time; it counts as changed only if anything else in it changed.
+      # labour.json always gets a new "built_at" time; it counts as changed only if anything else in it changed. A new
+      # release always changes its "data_released", so it is recorded even when no number moved, and the next weekday
+      # check doesn't ask for it again.
       - name: Did any number change?
         id: check
         if: steps.go.outputs.update == 'true'
