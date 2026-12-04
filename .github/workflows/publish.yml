@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-24.04      # (it still offers Python 3.9, which the notebooks' pinned versions need; ubuntu-latest no longer does)
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_again.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -121,6 +121,23 @@ jobs:
         with:
           path: site
 
+      # GitHub sometimes doesn't list a just-uploaded page for a few seconds, and the deploy then fails with 'No artifacts
+      # named "github-pages" were found' (github.com/actions/deploy-pages/issues/451). So wait a little before deploying,
+      # and if it still fails, wait a minute and try once more. (Re-running a failed run doesn't help: it uploads a
+      # second copy, and the deploy then stops on finding two. Start a new run instead.)
+      - name: Give GitHub a moment to list the upload
+        if: steps.pages.outcome == 'success'
+        run: sleep 15
+
       - id: deployment
         if: steps.pages.outcome == 'success'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: Deploy failed, wait a minute
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 60
+
+      - id: deployment_again
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
